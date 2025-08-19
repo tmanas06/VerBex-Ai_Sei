@@ -21,7 +21,6 @@ import {
   MoreHorizontal,
   Trash2,
 } from "lucide-react"
-import FreighterWallet from '../components/ui/FreighterWallet';
 import MetamaskWallet from '../components/ui/MetamaskWallet';
 import { useMetamask } from "../hooks/useMetamask";
 import { strategicAnalyzer } from '@/lib/strategic-analysis';
@@ -38,10 +37,9 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { useToast } from "@/hooks/use-toast";
-import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
-import { useFreighter } from "../hooks/useFreighter";
 import { useEffect, useRef, useState } from "react";
+import { VisuallyHidden } from "@radix-ui/react-visually-hidden";
+import { useToast } from "@/hooks/use-toast";
 import { GeminiIntentResult } from "@/lib/gemini-intent";
 
 interface ChatThread {
@@ -49,6 +47,32 @@ interface ChatThread {
   title: string;
   createdAt: string;
   chats: any[];
+}
+
+interface SeiTransaction {
+  network: 'sei';
+  to: string;
+  value?: string;
+  data?: string;
+  gas?: string;
+  [key: string]: any; // Allow additional properties
+}
+
+type PendingTransaction = string | SeiTransaction;
+
+interface TransactionResult {
+  success: boolean;
+  hash?: string;
+  error?: string;
+  details?: any;
+  ledger?: string;
+  status?: string;
+  txResult?: {
+    success: boolean;
+    hash?: string;
+    status?: string;
+    details?: any;
+  };
 }
 
 interface ChatMessage {
@@ -60,25 +84,39 @@ interface ChatMessage {
   geminiIntent?: any;
   blendResult?: any;
   txHash?: string;
+  txResult?: TransactionResult;
 }
 
 export default function Web3ChatInterface() {
-  const { publicKey, connected, signXDR } = useFreighter();
+  // Wallet and connection state
   const { connected: evmConnected, address: evmAddress } = useMetamask();
-  const walletConnected = connected || !!evmConnected;
-  const activeWalletAddress = publicKey || evmAddress || null;
   const { toast } = useToast();
   const { state } = useSidebar();
   const isClient = useRef(false);
+  
+  // UI state
   const [walletModalOpen, setWalletModalOpen] = useState(false);
-  const [walletTab, setWalletTab] = useState<'stellar' | 'metamask'>('stellar');
-  useEffect(() => {
-    try {
-      const preferred = localStorage.getItem('preferredWallet');
-      if (preferred === 'metamask') setWalletTab('metamask');
-      else if (typeof window !== 'undefined' && (window as any).ethereum) setWalletTab('metamask');
-    } catch {}
-  }, []);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  
+  // Transaction state
+  const [pendingXdr, setPendingXdr] = useState<PendingTransaction | null>(null);
+  const [pendingSummary, setPendingSummary] = useState<string | null>(null);
+  const [pendingGemini, setPendingGemini] = useState<any>(null);
+  const [pendingBlend, setPendingBlend] = useState<any>(null);
+  const [pendingTxResult, setPendingTxResult] = useState<any>(null);
+  const [signing, setSigning] = useState(false);
+  const [pools, setPools] = useState<any[]>([]);
+  const [balances, setBalances] = useState<Record<string, number>>({});
+  const [loadingPools, setLoadingPools] = useState(false);
+  
+  // Derived state
+  const walletConnected = !!evmConnected;
+  const activeWalletAddress = evmAddress || null;
+  // Only MetaMask is supported now
   const persistWallet = async (data: { stellarAddress?: string; evmAddress?: string; preferredWallet?: string }) => {
     try {
       const userId = data.stellarAddress || data.evmAddress;
@@ -92,20 +130,6 @@ export default function Web3ChatInterface() {
       // noop
     }
   };
-  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [pendingXdr, setPendingXdr] = useState<string | null>(null);
-  const [pendingSummary, setPendingSummary] = useState<string | null>(null);
-  const [pendingGemini, setPendingGemini] = useState<any>(null);
-  const [pendingBlend, setPendingBlend] = useState<any>(null);
-  const [pendingTxResult, setPendingTxResult] = useState<any>(null);
-  const [signing, setSigning] = useState(false);
-  const [pools, setPools] = useState<any[]>([]);
-  const [balances, setBalances] = useState<Record<string, number>>({});
-  const [loadingPools, setLoadingPools] = useState(false);
   const [loadingBalances, setLoadingBalances] = useState(false);
   const [loadingThreads, setLoadingThreads] = useState(false);
 
@@ -465,108 +489,328 @@ ${JSON.stringify(data.result, null, 2)}
     }
   };
 
-  // Sign & Submit handler
+  // Helper function to wait for transaction receipt
+  const waitForTransactionReceipt = async (txHash: string) => {
+    if (!window.ethereum) throw new Error('MetaMask not found');
+    
+    // Wait for transaction to be mined
+    const receipt = await window.ethereum.request({
+      method: 'eth_getTransactionReceipt',
+      params: [txHash]
+    });
+    
+    if (!receipt) {
+      // If not found, wait and try again
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      return waitForTransactionReceipt(txHash);
+    }
+    
+    return receipt;
+  };
+
+  // Sign & Submit handler for Sei transactions with MetaMask
   const handleSignAndSubmit = async () => {
-    if (!pendingXdr) return;
+    if (!pendingXdr) {
+      console.error('No pending transaction to sign');
+      return;
+    }
+    
+    // Handle both string and SeiTransaction formats
+    let seiTx: SeiTransaction;
+    
+    if (typeof pendingXdr === 'string') {
+      // If it's a string, assume it's a raw transaction that needs to be wrapped
+      seiTx = {
+        network: 'sei',
+        to: '', // Will be populated from the API response if available
+        data: pendingXdr,
+      };
+    } else if ((pendingXdr as SeiTransaction).network === 'sei') {
+      // If it's already a SeiTransaction
+      seiTx = pendingXdr as SeiTransaction;
+    } else {
+      console.error('Unsupported transaction format:', pendingXdr);
+      toast({
+        title: 'Error',
+        description: 'Unsupported transaction format',
+        variant: 'destructive'
+      });
+      return;
+    }
+    
+    if (!window.ethereum) {
+      toast({
+        title: 'Error',
+        description: 'MetaMask extension not detected',
+        variant: 'destructive'
+      });
+      return;
+    }
+
+    // Ensure we're on Sei testnet
+    try {
+      await window.ethereum.request({
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: '0x530' }], // Sei testnet chainId (1328)
+      });
+    } catch (switchError: any) {
+      // This error code indicates that the chain has not been added to MetaMask
+      if (switchError.code === 4902) {
+        try {
+          await window.ethereum.request({
+            method: 'wallet_addEthereumChain',
+            params: [
+              {
+                chainId: '0x530',
+                chainName: 'Sei Testnet',
+                nativeCurrency: {
+                  name: 'SEI',
+                  symbol: 'SEI',
+                  decimals: 18,
+                },
+                rpcUrls: ['https://sei-testnet.drpc.org'],
+                blockExplorerUrls: ['https://testnet.sei.explorers.guru/'],
+              },
+            ],
+          });
+        } catch (addError) {
+          toast({
+            title: 'Error',
+            description: 'Failed to add Sei Testnet to MetaMask',
+            variant: 'destructive'
+          });
+          return;
+        }
+      } else {
+        toast({
+          title: 'Error',
+          description: 'Failed to switch to Sei Testnet',
+          variant: 'destructive'
+        });
+        return;
+      }
+    }
+    
+    if (!activeWalletAddress) {
+      toast({
+        title: 'Error',
+        description: 'Please connect your MetaMask wallet first',
+        variant: 'destructive'
+      });
+      return;
+    }
+    
     setSigning(true);
+    const signingMessageId = `${Date.now()}-signing`;
+    const submittingMessageId = `${Date.now()}-submitting`;
+    
     try {
       // Add a "signing" message
-      const signingMessage = { 
-        id: `${Date.now()}-${Math.floor(Math.random() * 100000)}`,
-        message: "✍️ **Signing Transaction**: Please approve the transaction in your wallet...", 
-        role: "assistant", 
+      const signingMessage: ChatMessage = { 
+        id: signingMessageId,
+        message: '✍️ **Signing Transaction**: Please approve the transaction in your MetaMask wallet...',
+        role: 'assistant',
         timestamp: new Date().toISOString(),
-        type: 'status'
+        type: 'transaction',
+        txHash: 'pending'
       };
-      setMessages((prev) => [...prev, signingMessage]);
-      console.log('[XDR Debug] About to sign XDR:', pendingXdr);
-      const signed = await signXDR(pendingXdr);
-      let signedXdrString = '';
-      if (typeof signed === 'string') {
-        signedXdrString = signed;
-      } else if (signed && typeof signed === 'object' && 'signedTxXdr' in signed) {
-        signedXdrString = signed.signedTxXdr;
+      
+      setMessages(prev => [...prev, signingMessage]);
+      
+      // Parse the Sei transaction data
+      let txData;
+      try {
+        const seiTxData = typeof seiTx.data === 'string' ? JSON.parse(seiTx.data) : seiTx.data;
+        
+        // For Sei EVM, we need to use the correct contract address and ABI encoding
+        txData = {
+          from: activeWalletAddress,
+          to: seiTx.to || '0x0000000000000000000000000000000000000000',
+          data: '0x',
+          value: '0x0',
+          chainId: '0x530',
+          gas: '0x30d40',
+          gasPrice: '0x3B9ACA00',
+          nonce: await window.ethereum.request({
+            method: 'eth_getTransactionCount',
+            params: [activeWalletAddress, 'latest']
+          })
+        };
+        
+        // Handle different Sei transaction types
+        if (seiTxData?.msgs?.[0]?.type === 'sei/dex/MsgPlaceOrders') {
+          console.log('Sei DEX Order:', seiTxData);
+          throw new Error('Direct Sei DEX orders are not yet supported. Please use the Sei DEX directly.');
+        } else {
+          txData.data = seiTx.data;
+        }
+      } catch (error) {
+        console.error('Error preparing transaction:', error);
+        throw error;
       }
-      if (!signedXdrString) throw new Error("Signing failed or was cancelled by user");
-      // Debug log
-      console.log('[XDR Debug] Submitting signedXdr:', signedXdrString, typeof signedXdrString);
-      // Add a "submitting" message
-      const submittingMessage = { 
-        id: `${Date.now()}-${Math.floor(Math.random() * 100000)}`,
-        message: "⏳ **Submitting Transaction**: Sending transaction to Stellar network...", 
-        role: "assistant", 
-        timestamp: new Date().toISOString(),
-        type: 'status'
-      };
-      setMessages((prev) => [...prev, submittingMessage]);
-      // Submit to Stellar
-      const res = await fetch("/api/stellar", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ signedXdr: signedXdrString }),
+      
+      console.log('Transaction params:', JSON.stringify(txData, null, 2));
+      
+      // Estimate gas first
+      let estimatedGas;
+      try {
+        console.log('Estimating gas with params:', JSON.stringify(txData, null, 2));
+        estimatedGas = await window.ethereum.request({
+          method: 'eth_estimateGas',
+          params: [{
+            from: txData.from,
+            to: txData.to,
+            data: txData.data,
+            value: txData.value
+          }],
+        });
+        console.log('Estimated gas:', estimatedGas);
+        
+        // Add 20% buffer to the estimated gas
+        const gasWithBuffer = Math.floor(Number(estimatedGas) * 1.2);
+        txData.gas = `0x${gasWithBuffer.toString(16)}`;
+        console.log('Gas with buffer:', txData.gas);
+      } catch (error: any) {
+        console.error('Gas estimation failed. Error details:', {
+          message: error.message,
+          code: error.code,
+          data: error.data
+        });
+        
+        if (error.data) {
+          console.error('RPC Error data:', error.data);
+        }
+        
+        // If estimation fails, use a safe default
+        txData.gas = '0x30d40'; // 200,000 gas
+        console.warn('Using default gas limit due to estimation failure');
+      }
+      
+      // Send the transaction with updated gas
+      console.log('Sending transaction with final params:', txData);
+      const txHash = await window.ethereum.request({
+        method: 'eth_sendTransaction',
+        params: [txData],
       });
-      const data = await res.json();
-      console.log('[XDR Debug] Stellar submit response:', data);
-      setPendingTxResult(data);
-      if (data.success && data.hash) {
-        // Determine protocol for dynamic success message
-        let protocol = null;
-        if (pendingGemini && pendingGemini.operations && pendingGemini.operations.length > 0) {
-          protocol = pendingGemini.operations[0].protocol;
-        }
-        let protocolMsg = 'Your transaction has been completed successfully!';
-        if (protocol === 'Soroswap') {
-          protocolMsg = 'Your Soroswap swap has been completed successfully!';
-        } else if (protocol === 'Blend') {
-          protocolMsg = 'Your Blend Protocol operation has been completed successfully!';
-        }
-        const successMessage = { 
-          id: `${Date.now()}-${Math.floor(Math.random() * 100000)}`,
-          message: `\n\n✅ **Transaction Successful!**\n\n🔗 **Transaction Hash**: \`${data.hash}\`\n📊 **Ledger**: ${data.ledger}\n\n🎉 ${protocolMsg}`, 
-          role: "assistant", 
-          timestamp: new Date().toISOString(),
-          type: 'success',
-          txHash: data.hash,
-          txResult: data
-        };
-        setMessages((prev) => [...prev, successMessage]);
-        toast({ title: "🎉 Transaction Successful!", description: `Hash: ${data.hash.slice(0, 16)}...` });
-      } else {
-        const errorMessage = { 
-          id: `${Date.now()}-${Math.floor(Math.random() * 100000)}`,
-          message: `❌ **Transaction Failed**\n\n**Error**: ${data.error}\n\n${data.details ? `**Details**: ${JSON.stringify(data.details, null, 2)}` : ''}`,
-          role: "assistant", 
-          timestamp: new Date().toISOString(),
-          type: 'error'
-        };
-        setMessages((prev) => [...prev, errorMessage]);
-        toast({ title: "❌ Transaction Failed", description: data.error || "Unknown error occurred" });
+      
+      if (!txHash) {
+        throw new Error('No transaction hash returned from MetaMask');
       }
+      
+      console.log('Transaction submitted, hash:', txHash);
+      
+      // Update UI with submission message
+      const submittedMessage: ChatMessage = {
+        id: submittingMessageId,
+        message: `⏳ **Transaction Submitted**\n\n🔗 [View on Sei Explorer](https://sei.explorers.guru/transaction/${txHash})`,
+        role: 'assistant',
+        timestamp: new Date().toISOString(),
+        type: 'transaction',
+        txHash: txHash,
+        txResult: {
+          success: true,
+          hash: txHash,
+          status: 'pending'
+        }
+      };
+      
+      setMessages(prev => [...prev, submittedMessage]);
+      
+      // Show toast notification
+      toast({
+        title: 'Transaction Submitted',
+        description: 'Your transaction has been submitted to the network.',
+        action: (
+          <button 
+            onClick={() => window.open(`https://sei.explorers.guru/transaction/${txHash}`, '_blank')}
+            className="ml-2 px-2 py-1 text-xs bg-white text-black rounded hover:bg-gray-100"
+          >
+            View
+          </button>
+        )
+      });
+      
+      // Wait for transaction receipt
+      const receipt = await waitForTransactionReceipt(txHash);
+      console.log('Transaction receipt:', receipt);
+      
+      // Update UI with confirmation
+      const successMessage: ChatMessage = {
+        id: `${Date.now()}-success`,
+        message: `✅ **Transaction Confirmed**\n\n🔗 [View on Sei Explorer](https://sei.explorers.guru/transaction/${txHash})`,
+        role: 'assistant',
+        timestamp: new Date().toISOString(),
+        type: 'transaction',
+        txHash: txHash,
+        txResult: {
+          success: receipt.status === '0x1',
+          hash: txHash,
+          status: receipt.status,
+          details: receipt
+        }
+      };
+      
+      setMessages(prev => [
+        ...prev.filter(msg => msg.id !== submittingMessageId),
+        successMessage
+      ]);
+      
+      toast({
+        title: 'Transaction Confirmed',
+        description: 'Your transaction has been confirmed on the network.',
+        action: (
+          <button 
+            onClick={() => window.open(`https://sei.explorers.guru/transaction/${txHash}`, '_blank')}
+            className="ml-2 px-2 py-1 text-xs bg-white text-black rounded hover:bg-gray-100"
+          >
+            View
+          </button>
+        )
+      });
+      
+    } catch (error: any) {
+      console.error('Error in handleSignAndSubmit:', error);
+      
+      // Update UI with error message
+      const errorMessage: ChatMessage = {
+        id: `${Date.now()}-error`,
+        message: `❌ **Transaction Failed**\n\n${error.message || 'Unknown error occurred'}`,
+        role: 'assistant',
+        timestamp: new Date().toISOString(),
+        type: 'error',
+        txResult: {
+          success: false,
+          error: error.message || 'Unknown error',
+          details: error
+        }
+      };
+      
+      setMessages(prev => [
+        ...prev.filter(msg => msg.id !== signingMessageId && msg.id !== submittingMessageId),
+        errorMessage
+      ]);
+      
+      toast({
+        title: 'Transaction Failed',
+        description: error.message || 'An error occurred while processing your transaction',
+        variant: 'destructive'
+      });
+    } finally {
       // Clear pending states
       setPendingXdr(null);
       setPendingSummary(null);
       setPendingGemini(null);
       setPendingBlend(null);
-    } catch (e: any) {
-      const errorMessage = { 
-        id: `${Date.now()}-${Math.floor(Math.random() * 100000)}`,
-        message: `❌ **Signing/Submission Error**\n\n**Error**: ${e.message}`, 
-        role: "assistant", 
-        timestamp: new Date().toISOString(),
-        type: 'error'
-      };
-      setMessages((prev) => [...prev, errorMessage]);
-      toast({ title: "❌ Error", description: e.message });
+      setSigning(false);
     }
-    setSigning(false);
   };
 
-  // Wallet connect/disconnect real-time feedback (do not auto-close modal)
+  // Wallet connect/disconnect real-time feedback
   const handleWalletConnect = () => {
-    toast({ title: "Wallet Connected", description: "You are now connected to your wallet." });
+    toast({ title: "Wallet Connected", description: "You are now connected to your MetaMask wallet." });
   };
   const handleWalletDisconnect = () => {
-    toast({ title: "Wallet Disconnected", description: "You have disconnected your wallet." });
+    toast({ title: "Wallet Disconnected", description: "You have disconnected your MetaMask wallet." });
   };
 
   // Real new chat creation (client-only guard)
@@ -651,7 +895,7 @@ ${JSON.stringify(data.result, null, 2)}
           </div>
             </SidebarMenuItem>
           )}
-          {connected && !loadingThreads && chatThreads.length === 0 && state === "expanded" && (
+          {walletConnected && !loadingThreads && chatThreads.length === 0 && state === "expanded" && (
             <SidebarMenuItem className="sidebar-menu-item">
               <div className="px-2 py-2 text-xs neon opacity-70">
                 No chats yet. Start a conversation!
@@ -728,17 +972,16 @@ ${JSON.stringify(data.result, null, 2)}
                   <VisuallyHidden>Wallet Connection</VisuallyHidden>
                 </DialogTitle>
                <DialogDescription className="modal-description">
-                  Connect your Stellar wallet to interact with Web3 features. Your address and status will appear below.
+                  Connect your MetaMask wallet to interact with Web3 features. Your address and status will appear below.
                 </DialogDescription>
-                <div className="flex gap-2 mb-3">
-                  <button className={`button-retro px-3 py-1 text-xs ${walletTab==='stellar' ? 'neon' : ''}`} onClick={()=>setWalletTab('stellar')}>Stellar</button>
-                  <button className={`button-retro px-3 py-1 text-xs ${walletTab==='metamask' ? 'neon' : ''}`} onClick={()=>setWalletTab('metamask')}>MetaMask</button>
-                </div>
-                {walletTab === 'stellar' ? (
-                  <FreighterWallet onConnect={handleWalletConnect} onDisconnect={handleWalletDisconnect} onConnectAddress={(addr)=>{ persistWallet({ stellarAddress: addr, preferredWallet: 'stellar' }); }} />
-                ) : (
-                  <MetamaskWallet onConnect={()=>{}} onDisconnect={()=>{}} onConnectAddress={(addr)=>{ persistWallet({ evmAddress: addr, preferredWallet: 'metamask' }); }} />
-                )}
+                <MetamaskWallet 
+                  onConnect={handleWalletConnect} 
+                  onDisconnect={handleWalletDisconnect} 
+                  onConnectAddress={(addr) => { 
+                    persistWallet({ evmAddress: addr, preferredWallet: 'metamask' });
+                    setWalletModalOpen(false);
+                  }} 
+                />
               </DialogContent>
             </Dialog>
             <Button variant="ghost" size="sm" className="neon button-retro">
@@ -878,39 +1121,38 @@ ${JSON.stringify(data.result, null, 2)}
                       Please sign this transaction with your wallet.
                     </div>
                     <details className="mb-4">
-                      <summary className="cursor-pointer neon text-xs hover:text-green-300">View Transaction XDR</summary>
-                      <pre className="text-xs whitespace-pre-wrap break-all mt-2 bg-retro pixel-border p-2 text-green-300 overflow-auto max-h-32">{pendingXdr}</pre>
+                      <summary className="cursor-pointer neon text-xs hover:text-green-300">View Transaction Details</summary>
+                      <div className="text-xs whitespace-pre-wrap break-all mt-2 bg-retro pixel-border p-2 text-green-300 overflow-auto max-h-32">
+                        {typeof pendingXdr === 'string' ? (
+                          pendingXdr
+                        ) : (
+                          <div>
+                            <p><strong>To:</strong> {pendingXdr.to}</p>
+                            {pendingXdr.value && <p><strong>Value:</strong> {pendingXdr.value}</p>}
+                            {pendingXdr.data && <p><strong>Data:</strong> {pendingXdr.data.substring(0, 50)}{pendingXdr.data.length > 50 ? '...' : ''}</p>}
+                            {pendingXdr.gas && <p><strong>Gas:</strong> {pendingXdr.gas}</p>}
+                          </div>
+                        )}
+                      </div>
                     </details>
                     <div className="flex gap-2 mt-2">
                       <button
                         onClick={handleSignAndSubmit}
-                        disabled={signing || !connected}
-                        className="flex-1 button-retro neon bg-retro text-green-300 border-2 border-green-400 pixel-border font-pixel py-2 px-4 text-base shadow-green-glow hover:bg-green-900 hover:text-green-200 transition"
+                        disabled={signing}
+                        className="px-3 py-1 text-sm bg-green-600 hover:bg-green-700 text-white rounded"
                       >
-                        {signing ? (
-                          <div className="flex items-center gap-2">
-                            <div className="w-4 h-4 border-2 border-green-300 border-t-transparent rounded-none animate-spin neon"></div>
-                            Signing...
-                          </div>
-                        ) : (
-                          "✍️ Sign & Submit Transaction"
-                        )}
+                        {signing ? 'Signing...' : 'Sign Transaction'}
                       </button>
                       <button
-                        onClick={() => {
-                          setPendingXdr(null);
-                          setPendingSummary(null);
-                          setPendingGemini(null);
-                          setPendingBlend(null);
-                        }}
-                        className="button-retro neon bg-retro text-red-400 border-2 border-red-500 pixel-border font-pixel py-2 px-4 text-base hover:bg-red-900 hover:text-red-200 transition"
+                        onClick={() => setPendingXdr(null)}
+                        className="px-3 py-1 text-sm bg-gray-600 hover:bg-gray-700 text-white rounded"
                       >
                         Cancel
                       </button>
                     </div>
-                    {!connected && (
+                    {!walletConnected && (
                       <div className="mt-2 text-xs neon">
-                        To sign a Stellar transaction (XDR), please connect a Stellar wallet (e.g., Freighter) in the Stellar tab above.
+                        Please connect your MetaMask wallet to sign transactions.
                       </div>
                     )}
                   </div>
