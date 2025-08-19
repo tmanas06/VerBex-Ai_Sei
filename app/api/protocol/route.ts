@@ -3,13 +3,14 @@ import { parseConversationalIntent, formatResultWithGemini } from '@/lib/gemini-
 import { BlendService } from '../../../Mcp/src/services/blend.service';
 import { SoroswapService } from '../../../Mcp/src/services/soroswap.service';
 import { DeFindexService } from '../../../Mcp/src/services/defindex.service';
+import { SeiService } from '../../../Mcp/src/services/sei.service';
 import { prisma } from '@/lib/prisma';
 
 export const runtime = 'nodejs';
 
 // Asset symbol to contract address mapping
 const ASSET_ADDRESSES: Record<string, string> = {
-  'XLM': 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+  'SEI': 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
   'XTAR': 'CDYZ6I4FTABFDVWIH2RSVDVIFSJF7FMA2CTUBFHWCLPSLIGO55K4HNSN',
   'USDC': 'CBBHRKEP5M3NUDRISGLJKGHDHX3DA2CN2AZBQY6WLVUJ7VNLGSKBDUCM',
   'XRP': 'CCPOB5HBFV2MGDFHR2QOFW3Y2JS7DQVJMWL7YESGSGH4AGQWVCJIPCKE',
@@ -148,7 +149,8 @@ export async function POST(req: NextRequest) {
   }
 
   // 🤖 CONVERSATIONAL AI: Natural conversation with function calling
-  const intent = await parseConversationalIntent(command, userWallet, history);
+  const preferredChain = context?.preferredChain === 'Sei' ? 'Sei' : undefined;
+  const intent = await parseConversationalIntent(command, userWallet, history, preferredChain as any);
 
   // Gemini response log
   console.log('[Gemini Intent]', JSON.stringify(intent, null, 2));
@@ -303,7 +305,7 @@ export async function POST(req: NextRequest) {
         if (op.action === 'createVault') {
           // Strategy contract addresses mapping by asset symbol
           const STRATEGY_IDS = {
-            'XLM': 'CBO77JLVAT54YBRHBY4PSITLILWAAXX5JHPXGBFRW2XUFQKXZ3ZLJ7MJ',
+            'SEI': 'CBO77JLVAT54YBRHBY4PSITLILWAAXX5JHPXGBFRW2XUFQKXZ3ZLJ7MJ',
             'USDC': 'CA57GWLEGS2N5GLSKHQGAA4LKVKFL3MROF2SPFY6CVNDYWH3BUU5VKK7',
           };
           
@@ -380,6 +382,38 @@ export async function POST(req: NextRequest) {
           }
         } catch (e: any) {
           result = { error: e.message || 'DeFindex error', stack: e.stack };
+        }
+      } else if (op.protocol === 'Sei') {
+        try {
+          const sei = new SeiService();
+          const seiActions: Record<string, (params: any) => Promise<any>> = {
+            seiSwap: (params: any) => sei.swap(params),
+            seiBridge: (params: any) => sei.bridge(params),
+            seiStake: (params: any) => sei.stake(params),
+            seiUnstake: (params: any) => sei.unstake(params),
+            seiLiquidStake: (params: any) => sei.liquidStake(params),
+            seiGetUserTokenBalances: ({ userAddress }: any) => sei.getUserTokenBalances(userAddress),
+          };
+          const fn = seiActions[op.action];
+          if (fn) {
+            const seiResult = await fn(params);
+            result = seiResult;
+            if (seiResult && seiResult.seiSignDoc) xdr = JSON.stringify(seiResult.seiSignDoc);
+            if (seiResult && seiResult.txHash) txHash = seiResult.txHash;
+            if (seiResult && seiResult.summary) summary = seiResult.summary;
+            // Update context
+            if (result && typeof result === 'object') {
+              for (const key of Object.keys(result)) {
+                if ((result as any)[key] !== undefined && (result as any)[key] !== null) {
+                  dynamicContext[key] = (result as any)[key];
+                }
+              }
+            }
+          } else {
+            result = { error: `SeiService has no action '${op.action}'` };
+          }
+        } catch (e: any) {
+          result = { error: e.message || 'Sei error', stack: e.stack };
         }
       } else {
         result = { status: 'Unsupported protocol', op };
@@ -533,7 +567,7 @@ export async function POST(req: NextRequest) {
         if (op.action === 'createVault') {
           // Strategy contract addresses mapping by asset symbol
           const STRATEGY_IDS = {
-            'XLM': 'CBO77JLVAT54YBRHBY4PSITLILWAAXX5JHPXGBFRW2XUFQKXZ3ZLJ7MJ',
+            'SEI': 'CBO77JLVAT54YBRHBY4PSITLILWAAXX5JHPXGBFRW2XUFQKXZ3ZLJ7MJ',
             'USDC': 'CA57GWLEGS2N5GLSKHQGAA4LKVKFL3MROF2SPFY6CVNDYWH3BUU5VKK7',
           };
           
@@ -668,6 +702,36 @@ export async function POST(req: NextRequest) {
         }
       } catch (e: any) {
         result = { error: e.message || 'Soroswap error', stack: e.stack };
+      }
+    }
+    else if (op.protocol === 'Sei') {
+      try {
+        const sei = new SeiService();
+        const seiActions: Record<string, (params: any) => Promise<any>> = {
+          seiSwap: (params: any) => sei.swap(params),
+          seiBridge: (params: any) => sei.bridge(params),
+          seiStake: (params: any) => sei.stake(params),
+          seiUnstake: (params: any) => sei.unstake(params),
+          seiLiquidStake: (params: any) => sei.liquidStake(params),
+          seiGetUserTokenBalances: ({ userAddress }: any) => sei.getUserTokenBalances(userAddress),
+        };
+        const fn = seiActions[op.action];
+        if (fn) {
+          const seiResult = await fn(op.parameters);
+          result = seiResult;
+          if (seiResult && seiResult.seiSignDoc) xdr = JSON.stringify(seiResult.seiSignDoc);
+          if (seiResult && seiResult.txHash) txHash = seiResult.txHash;
+          if (seiResult && seiResult.summary) summary = seiResult.summary;
+          // Format with Gemini when no signDoc
+          if (!xdr && result && intent.operations?.length > 0) {
+            const formattedResponse = await formatResultWithGemini(command, result, userWallet);
+            intent.confirmation_text = formattedResponse;
+          }
+        } else {
+          result = { error: `SeiService has no action '${op.action}'` };
+        }
+      } catch (e: any) {
+        result = { error: e.message || 'Sei error', stack: e.stack };
       }
     }
     else {

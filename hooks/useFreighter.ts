@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import {
   connect as kitConnect,
   disconnect as kitDisconnect,
@@ -11,16 +11,6 @@ export function useFreighter() {
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
-  // On mount, check if already connected
-  useEffect(() => {
-    kitGetPublicKey().then(pk => {
-      if (pk) {
-        setConnected(true);
-        setPublicKey(pk);
-      }
-    });
-  }, []);
 
   // Connect to wallet (opens modal)
   const connect = useCallback(async () => {

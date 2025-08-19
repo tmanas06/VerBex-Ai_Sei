@@ -6,9 +6,10 @@ import { Input } from './input';
 interface FreighterWalletProps {
   onConnect?: () => void;
   onDisconnect?: () => void;
+  onConnectAddress?: (address: string) => void;
 }
 
-export default function FreighterWallet({ onConnect, onDisconnect }: FreighterWalletProps) {
+export default function FreighterWallet({ onConnect, onDisconnect, onConnectAddress }: FreighterWalletProps) {
   const {
     connected,
     publicKey,
@@ -28,13 +29,14 @@ export default function FreighterWallet({ onConnect, onDisconnect }: FreighterWa
     if (connected && !wasConnected) {
       setWasConnected(true);
       onConnect && onConnect();
+      if (publicKey) onConnectAddress?.(publicKey);
     }
     if (!connected && wasConnected) {
       setWasConnected(false);
       onDisconnect && onDisconnect();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected]);
+  }, [connected, publicKey]);
 
   const handleSign = async () => {
     setSigning(true);

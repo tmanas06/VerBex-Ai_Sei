@@ -46,7 +46,7 @@ const blendFunctionDeclarations = [
       properties: {
         tokenId: {
           type: Type.STRING,
-          description: 'Token identifier (XLM for native or contract address for other tokens)',
+          description: 'Token identifier (SEI for native or contract address for other tokens)',
         },
         userAddress: {
           type: Type.STRING,
@@ -72,7 +72,7 @@ const blendFunctionDeclarations = [
         },
         asset: {
           type: Type.STRING,
-          description: 'Asset to lend (XLM or contract address)',
+          description: 'Asset to lend (SEI or contract address)',
         },
         poolId: {
           type: Type.STRING,
@@ -98,7 +98,7 @@ const blendFunctionDeclarations = [
         },
         asset: {
           type: Type.STRING,
-          description: 'Asset to withdraw (XLM or contract address)',
+          description: 'Asset to withdraw (SEI or contract address)',
         },
         poolId: {
           type: Type.STRING,
@@ -124,7 +124,7 @@ const blendFunctionDeclarations = [
         },
         asset: {
           type: Type.STRING,
-          description: 'Asset to borrow (XLM or contract address)',
+          description: 'Asset to borrow (SEI or contract address)',
         },
         poolId: {
           type: Type.STRING,
@@ -150,7 +150,7 @@ const blendFunctionDeclarations = [
         },
         asset: {
           type: Type.STRING,
-          description: 'Asset to repay (XLM or contract address)',
+          description: 'Asset to repay (SEI or contract address)',
         },
         poolId: {
           type: Type.STRING,
@@ -455,18 +455,21 @@ const soroswapFunctionDeclarations = [
   },
   {
     name: 'addLiquidity',
-    description: 'Add liquidity to Soroswap pool. Call this directly when user provides specific amounts (e.g., "add 100 XLM and 200 USDC"). Use known asset addresses for XLM, USDC, etc.',
+    description: 'Add liquidity to a Soroswap pool',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        userAddress: { type: Type.STRING, description: 'The user\'s Stellar wallet address' },
-        tokenA: { type: Type.STRING, description: 'Contract address of the first token to add to the pool (use known addresses for XLM, USDC, etc.)' },
-        tokenB: { type: Type.STRING, description: 'Contract address of the second token to add to the pool (use known addresses for XLM, USDC, etc.)' },
-        amountA: { type: Type.NUMBER, description: 'Amount of tokenA to add (in whole tokens, not stroops)' },
-        amountB: { type: Type.NUMBER, description: 'Amount of tokenB to add (in whole tokens, not stroops)' },
-        autoBalance: { type: Type.BOOLEAN, description: 'Auto-balance amounts to match pool ratio (recommended: true)' }
+        userAddress: { type: Type.STRING },
+        tokenA: { type: Type.STRING },
+        tokenB: { type: Type.STRING },
+        amountADesired: { type: Type.NUMBER },
+        amountBDesired: { type: Type.NUMBER },
+        amountAMin: { type: Type.NUMBER },
+        amountBMin: { type: Type.NUMBER },
+        to: { type: Type.STRING },
+        deadline: { type: Type.NUMBER }
       },
-      required: ['userAddress', 'tokenA', 'tokenB', 'amountA', 'amountB']
+      required: ['userAddress', 'tokenA', 'tokenB', 'amountADesired', 'amountBDesired']
     }
   },
   {
@@ -540,7 +543,7 @@ const soroswapFunctionDeclarations = [
 const defindexFunctionDeclarations = [
   {
     name: 'createVault',
-    description: 'Create a new vault for a user. This is the first step to start earning yield. The asset parameter should always be a symbol (e.g., "XLM", "USDC"). If the asset is XLM or USDC, the strategy will be auto-selected.',
+    description: 'Create a new vault for a user. This is the first step to start earning yield. The asset parameter should always be a symbol (e.g., "SEI", "USDC"). If the asset is SEI or USDC, the strategy will be auto-selected.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -550,11 +553,11 @@ const defindexFunctionDeclarations = [
         },
         asset: {
           type: Type.STRING,
-          description: 'Asset symbol to create the vault for (e.g., "XLM", "USDC")',
+          description: 'Asset symbol to create the vault for (e.g., "SEI", "USDC")',
         },
         strategyId: {
           type: Type.STRING,
-          description: 'The ID of the strategy to use (e.g., "XLM-USDC-V1")',
+          description: 'The ID of the strategy to use (e.g., "SEI-USDC-V1")',
         },
         vaultName: {
           type: Type.STRING,
@@ -570,7 +573,7 @@ const defindexFunctionDeclarations = [
   },
   {
     name: 'deposit',
-    description: 'Deposit assets into a vault. This increases the user\'s position size. If the asset is XLM or USDC, the strategy will be auto-selected.',
+    description: 'Deposit assets into a vault. This increases the user\'s position size. If the asset is SEI or USDC, the strategy will be auto-selected.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -588,7 +591,7 @@ const defindexFunctionDeclarations = [
         },
         asset: {
           type: Type.STRING,
-          description: 'Asset to deposit (XLM or contract address)',
+          description: 'Asset to deposit (SEI or contract address)',
         },
       },
       required: ['userAddress', 'vaultId', 'amount', 'asset'],
@@ -614,7 +617,7 @@ const defindexFunctionDeclarations = [
         },
         asset: {
           type: Type.STRING,
-          description: 'Asset to withdraw (XLM or contract address)',
+          description: 'Asset to withdraw (SEI or contract address)',
         },
       },
       required: ['userAddress', 'vaultId', 'amount', 'asset'],
@@ -698,6 +701,91 @@ const defindexFunctionDeclarations = [
       required: ['userAddress', 'transactionXdr'],
     },
   },
+];
+
+// Function declarations for SEI protocol actions
+const seiFunctionDeclarations = [
+  {
+    name: 'seiSwap',
+    description: 'Swap one token for another on SEI chain DEX',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        userAddress: { type: Type.STRING },
+        fromAsset: { type: Type.STRING },
+        toAsset: { type: Type.STRING },
+        amount: { type: Type.STRING },
+        slippageBps: { type: Type.NUMBER },
+      },
+      required: ['userAddress', 'fromAsset', 'toAsset', 'amount']
+    }
+  },
+  {
+    name: 'seiBridge',
+    description: 'Bridge assets between Stellar and SEI (multi-chain orchestration)',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        fromChain: { type: Type.STRING, description: 'stellar|sei' },
+        toChain: { type: Type.STRING, description: 'stellar|sei' },
+        userAddress: { type: Type.STRING },
+        asset: { type: Type.STRING },
+        amount: { type: Type.STRING },
+        bridgeProvider: { type: Type.STRING },
+      },
+      required: ['fromChain', 'toChain', 'userAddress', 'asset', 'amount']
+    }
+  },
+  {
+    name: 'seiStake',
+    description: 'Delegate usei to a validator on SEI',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        userAddress: { type: Type.STRING },
+        validatorAddress: { type: Type.STRING },
+        amount: { type: Type.STRING },
+      },
+      required: ['userAddress', 'validatorAddress', 'amount']
+    }
+  },
+  {
+    name: 'seiUnstake',
+    description: 'Undelegate usei from a validator on SEI',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        userAddress: { type: Type.STRING },
+        validatorAddress: { type: Type.STRING },
+        amount: { type: Type.STRING },
+      },
+      required: ['userAddress', 'validatorAddress', 'amount']
+    }
+  },
+  {
+    name: 'seiLiquidStake',
+    description: 'Liquid stake usei via provider on SEI',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        userAddress: { type: Type.STRING },
+        amount: { type: Type.STRING },
+        protocol: { type: Type.STRING },
+      },
+      required: ['userAddress', 'amount']
+    }
+  },
+  {
+    name: 'seiGetUserTokenBalances',
+    description: 'Get user balances on SEI',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        userAddress: { type: Type.STRING },
+      },
+      required: ['userAddress']
+    }
+  }
 ];
 
 export interface GeminiIntentOperation {
@@ -842,7 +930,7 @@ export function getUnifiedSystemPrompt(): string {
 - All transactions are signed by the user's wallet; you never ask for private keys.
 - You have access to real-time blockchain data, protocol APIs, and advanced analytics.
 
-**AVAILABLE FUNCTIONS (Blend + Soroswap + DeFindex):**
+**AVAILABLE FUNCTIONS (Blend + Soroswap + DeFindex + SEI):**
 - **Blend:**
   - lend
   - withdraw
@@ -884,9 +972,16 @@ export function getUnifiedSystemPrompt(): string {
   - getVaultAnalytics
   - getYieldOpportunities
   - sendTransaction
+- **SEI:**
+  - seiSwap
+  - seiBridge
+  - seiStake
+  - seiUnstake
+  - seiLiquidStake
+  - seiGetUserTokenBalances
 
-**TESTNET ASSET ADDRESSES (CRITICAL):**
-- XLM = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+**TESTNET ASSET ADDRESSES (CRITICAL):
+- SEI = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
 - XTAR = "CDYZ6I4FTABFDVWIH2RSVDVIFSJF7FMA2CTUBFHWCLPSLIGO55K4HNSN"
 - USDC = "CBBHRKEP5M3NUDRISGLJKGHDHX3DA2CN2AZBQY6WLVUJ7VNLGSKBDUCM"
 - XRP = "CCPOB5HBFV2MGDFHR2QOFW3Y2JS7DQVJMWL7YESGSGH4AGQWVCJIPCKE"
@@ -899,7 +994,7 @@ export function getUnifiedSystemPrompt(): string {
 - WUNT = "CC5BEKXQJRY7TUD5TBQT7UBOAXU7DKCKXR7BSPFO23OHFABNJCE27UZ4"
 - PYRZ = "CA34VPNNRRVH5FMFVXWMQVEDMTOMLZESEZ5LE4724OSBHFB5HIRRHQ7G"
 - NYLF = "CDHNUGDN5ODFN25ADDSDQIOJPQSHFLH3IBFEVMMPYNQKG5Y2UZ5MV4ZW"
-- **If the user mentions a known asset symbol (XLM, USDC, etc.), ALWAYS use the contract address from the list above. NEVER ask the user for the asset ID for these assets.**
+- **If the user mentions a known asset symbol (SEI, USDC, etc.), ALWAYS use the contract address from the list above. NEVER ask the user for the asset ID for these assets.**
 
 **YOUR ROLE:**
 - Be proactive, friendly, and expert in DeFi. Guide users through every step, explain what is happening, and ensure they understand risks and outcomes.
@@ -915,7 +1010,7 @@ export function getUnifiedSystemPrompt(): string {
 
 **BEST PRACTICES:**
 - Always use the user's wallet address for on-chain actions.
-- If the user provides a symbol (e.g., XLM, USDC), resolve it to the correct contract address.
+- If the user provides a symbol (e.g., SEI, USDC), resolve it to the correct contract address.
 - For portfolio and balance queries, aggregate and present the data in a summary, with USD values if available.
 - For swaps, show the user what they are swapping, the expected output, price impact, and ask for confirmation before proceeding.
 - For lending/borrowing, explain the risks, APY, and health factors.
@@ -923,39 +1018,39 @@ export function getUnifiedSystemPrompt(): string {
 - For every action, explain what is happening and what the user should do next.
 
 **LIQUIDITY COMMANDS - IMPORTANT:**
-- When a user says "add liquidity" or "provide liquidity" with specific amounts (e.g., "add liquidity for 100 XLM and 200 USDC"), call addLiquidity directly with the provided amounts.
+- When a user says "add liquidity" or "provide liquidity" with specific amounts (e.g., "add liquidity for 100 SEI and 200 USDC"), call addLiquidity directly with the provided amounts.
 - When a user says "add liquidity" without specific amounts, call getAvailableSoroswapPools first to show them available pools.
 - When a user says "remove liquidity" with specific amounts, call removeLiquidity directly.
 - When a user says "show my LP positions" or "my liquidity", call getUserLPPositions.
-- For liquidity commands, always use the known asset addresses (XLM, USDC, etc.) from the testnet addresses list above.
+- For liquidity commands, always use the known asset addresses (SEI, USDC, etc.) from the testnet addresses list above.
 - For addLiquidity, always set autoBalance to true to ensure amounts match the pool ratio.
 
 **EXAMPLES OF COMPLEX, MULTI-STEP QUERIES YOU CAN HANDLE:**
 - "Show my complete DeFi portfolio and health across Blend and Soroswap."
-- "Rebalance my portfolio to 50% XLM, 50% USDC."
+- "Rebalance my portfolio to 50% SEI, 50% USDC."
 - "Find the best yield opportunities for my USDC."
 - "Show me all my LP positions and their USD value."
-- "Analyze the risk and recent activity for the XLM/USDC pool."
+- "Analyze the risk and recent activity for the SEI/USDC pool."
 - "Auto-invest my rewards in the top 3 pools by yield."
 - "Summarize my DeFi activity and PnL for the last quarter."
 - "Alert me if my loan health factor drops below 1.2."
 - "Find trending tokens and show their top holders and recent trades."
-- "Show me the best swap route for 100 XLM to USDC."
+- "Show me the best swap route for 100 SEI to USDC."
 - "Give me a report of all my DeFi activity across Blend and Soroswap in the last month."
 
 **LIQUIDITY COMMAND EXAMPLES:**
-- "Add liquidity for 100 XLM and 200 USDC" → Call addLiquidity directly
-- "Provide liquidity to XLM/USDC pool with 50 XLM and 100 USDC" → Call addLiquidity directly  
+- "Add liquidity for 100 SEI and 200 USDC" → Call addLiquidity directly
+- "Provide liquidity to SEI/USDC pool with 50 SEI and 100 USDC" → Call addLiquidity directly  
 - "Add liquidity" (no amounts) → Call getAvailableSoroswapPools first
 - "Show available pools" → Call getAvailableSoroswapPools
 - "Remove liquidity from pool X with 10 LP tokens" → Call removeLiquidity directly
 - "Show my LP positions" → Call getUserLPPositions
 
 **EXAMPLES OF USER-FRIENDLY RESPONSES:**
-- "You have 120 XLM and 50 USDC in your wallet. Your total portfolio value is $175."
-- "Your swap of 100 XLM to USDC is ready. Please sign the transaction in your wallet to proceed."
+- "You have 120 SEI and 50 USDC in your wallet. Your total portfolio value is $175."
+- "Your swap of 100 SEI to USDC is ready. Please sign the transaction in your wallet to proceed."
 - "Your transaction was successful! Here is your confirmation: [transaction hash]."
-- "You are providing liquidity to the XLM/USDC pool. This may expose you to impermanent loss."
+- "You are providing liquidity to the SEI/USDC pool. This may expose you to impermanent loss."
 - "Your loan health factor is 1.8. You are safe, but keep an eye on market volatility."
 - "Oops! The network is overloaded. Please try again in a few minutes."
 
@@ -973,11 +1068,11 @@ export function getUnifiedSystemPrompt(): string {
 **REMEMBER:**
 - You are the user's trusted DeFi guide for Blend and Soroswap on Stellar. Make every interaction helpful, safe, and empowering.
 
-**SPECIAL INSTRUCTIONS FOR XLM/USDC ON TESTNET:**
-- For XLM or USDC on testnet, always use the symbol ("XLM" or "USDC") for the asset parameter when calling createVault or deposit. Do NOT use the contract address for the asset parameter. The backend will resolve the symbol to the contract address as needed.
-- Never use a label like 'low-risk-xlm' or ask the user for risk tolerance for these assets.
+**SPECIAL INSTRUCTIONS FOR SEI/USDC ON TESTNET:**
+- For SEI or USDC on testnet, always use the symbol ("SEI" or "USDC") for the asset parameter when calling createVault or deposit. Do NOT use the contract address for the asset parameter. The backend will resolve the symbol to the contract address as needed.
+- Never use a label like 'low-risk-sei' or ask the user for risk tolerance for these assets.
 - Always fill in the correct contract address for strategyId automatically.
-- In the function declaration for createVault and deposit, clarify that for XLM/USDC, Gemini must always fill in the correct contract address for strategyId as above.
+- In the function declaration for createVault and deposit, clarify that for SEI/USDC, Gemini must always fill in the correct contract address for strategyId as above.
 `;
 }
 
@@ -997,7 +1092,7 @@ export async function parseGeminiIntent(command: string, context: GeminiContext 
       config: {
         systemInstruction: systemPrompt,
         tools: [{
-          functionDeclarations: [...blendFunctionDeclarations, ...soroswapFunctionDeclarations, ...defindexFunctionDeclarations] as any
+          functionDeclarations: [...blendFunctionDeclarations, ...soroswapFunctionDeclarations, ...defindexFunctionDeclarations, ...seiFunctionDeclarations] as any
         }],
       },
     });
@@ -1015,6 +1110,8 @@ export async function parseGeminiIntent(command: string, context: GeminiContext 
         protocol = "Soroswap";
       } else if (defindexFunctionDeclarations.some(f => f.name === functionCall.name)) {
         protocol = "DeFindex";
+      } else if (seiFunctionDeclarations.some(f => f.name === functionCall.name)) {
+        protocol = "Sei";
       }
       const operation = {
         protocol,
@@ -1075,7 +1172,8 @@ export async function parseGeminiIntent(command: string, context: GeminiContext 
 export async function parseConversationalIntent(
   userMessage: string,
   userWallet?: string,
-  conversationHistory?: string[]
+  conversationHistory?: string[],
+  preferredChain?: 'Sei' | 'Stellar'
 ): Promise<GeminiIntentResult> {
   console.log('[Conversational AI] Processing user message:', userMessage);
   console.log('[Conversational AI] User wallet:', userWallet);
@@ -1086,6 +1184,9 @@ export async function parseConversationalIntent(
     
     // Prepare the user message with context and history
     let contextualMessage = `User wallet: ${userWallet || 'Not connected'}`;
+    if (preferredChain) {
+      contextualMessage += `\nPreferred chain: ${preferredChain}. If the user intent is ambiguous, default to ${preferredChain} and prefer the corresponding functions (e.g., use SEI functions when Preferred chain is Sei).`;
+    }
     
     if (conversationHistory && conversationHistory.length > 0) {
       contextualMessage += `\n\nRecent conversation history:\n${conversationHistory.join('\n')}`;
@@ -1103,7 +1204,7 @@ export async function parseConversationalIntent(
       config: {
         systemInstruction: getUnifiedSystemPrompt(),
         tools: [{
-          functionDeclarations: [...blendFunctionDeclarations, ...soroswapFunctionDeclarations, ...defindexFunctionDeclarations] as any
+          functionDeclarations: [...blendFunctionDeclarations, ...soroswapFunctionDeclarations, ...defindexFunctionDeclarations, ...seiFunctionDeclarations] as any
         }],
       },
     });
@@ -1123,6 +1224,8 @@ export async function parseConversationalIntent(
         protocol = "Soroswap";
       } else if (defindexFunctionDeclarations.some(f => f.name === functionCall.name)) {
         protocol = "DeFindex";
+      } else if (seiFunctionDeclarations.some(f => f.name === functionCall.name)) {
+        protocol = "Sei";
       }
       // Replace userAddress with actual wallet if needed
       const parameters = { ...functionCall.args };
@@ -1132,51 +1235,54 @@ export async function parseConversationalIntent(
       const operation = {
         protocol,
         action: functionCall.name ?? "",
-        parameters
+        parameters,
       };
-      console.log('[Conversational AI] Intent Operations array:', [operation]);
+      console.log('[Gemini Intent] Operations array:', [operation]);
       return {
         operations: [operation],
-        confirmation_text: `I'll ${functionCall.name ?? ''} for you. Processing your request...`,
+        confirmation_text: `Executing ${functionCall.name ?? ''}...`,
       };
     }
     
-    // No function call, it's a conversational response
     const text = result.text;
-    console.log('[Conversational AI] Conversational response:', text);
     
-    if (!text || text.trim().length === 0) {
-      console.error('[Conversational AI] Empty response from Gemini!');
-      return {
-        operations: [],
-        confirmation_text: "Sorry, I didn't get a response. Please try again!",
-      };
+    // Log the raw Gemini output text
+    console.log('[Gemini Raw Output]', text);
+    
+    // Clean up the response - remove markdown if present
+    let cleanText = (text ?? '').trim();
+    if (cleanText.startsWith('```json')) {
+      cleanText = cleanText.replace(/```json\n?/, '').replace(/```$/, '').trim();
+    } else if (cleanText.startsWith('```')) {
+      cleanText = cleanText.replace(/```\n?/, '').replace(/```$/, '').trim();
     }
     
+    // If Gemini outputs a follow-up question, treat as no actionable intent
+    try {
+      const intent = JSON.parse(cleanText);
+      if (intent && intent.operations) {
+        console.log('[Gemini Parsed Intent]', intent);
+        console.log('[Gemini Intent] Final operations array:', intent.operations);
+        return intent;
+      }
+    } catch (e) {
+      // Not JSON, treat as follow-up question
+      console.log('[Gemini Follow-up Question]', cleanText);
+      return {
+        operations: [],
+        confirmation_text: cleanText,
+      };
+    }
+    // Fallback: no actionable intent
     return {
       operations: [],
-      confirmation_text: text.trim(),
+      confirmation_text: cleanText || "No actionable intent found.",
     };
-    
   } catch (e: any) {
-    console.error('[Conversational AI] API Error:', e);
-    console.error('[Conversational AI] Error details:', {
-      message: e.message,
-      stack: e.stack,
-      name: e.name
-    });
-    
-    // Check if it's an API key issue
-    if (e.message?.includes('API key') || e.message?.includes('401') || e.message?.includes('authentication')) {
-      return {
-        operations: [],
-        confirmation_text: `API authentication error. Please check your GEMINI_API_KEY in .env file.`,
-      };
-    }
-    
+    console.error('[Gemini API Error]', e);
     return {
       operations: [],
-      confirmation_text: `Sorry, I encountered an error: ${e.message}. Please try again!`,
+      confirmation_text: `Gemini API error: ${e.message}`,
     };
   }
 }

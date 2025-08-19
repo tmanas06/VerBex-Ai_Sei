@@ -1,6 +1,5 @@
 import {
   allowAllModules,
-  FREIGHTER_ID,
   StellarWalletsKit,
 } from "@creit.tech/stellar-wallets-kit";
 import { WalletNetwork } from "@creit.tech/stellar-wallets-kit";
@@ -14,14 +13,14 @@ function getSelectedWalletId() {
 
 const kit = new StellarWalletsKit({
   modules: allowAllModules(),
-  network:WalletNetwork.TESTNET,
-  selectedWalletId: getSelectedWalletId() ?? FREIGHTER_ID,
+  network: WalletNetwork.TESTNET,
 });
 
 export const signTransaction = kit.signTransaction.bind(kit);
 
 export async function getPublicKey() {
-  if (!getSelectedWalletId()) return null;
+  const selected = getSelectedWalletId();
+  if (!selected) return null;
   const { address } = await kit.getAddress();
   return address;
 }

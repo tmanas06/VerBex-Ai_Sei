@@ -22,6 +22,8 @@ import {
   Trash2,
 } from "lucide-react"
 import FreighterWallet from '../components/ui/FreighterWallet';
+import MetamaskWallet from '../components/ui/MetamaskWallet';
+import { useMetamask } from "../hooks/useMetamask";
 import { strategicAnalyzer } from '@/lib/strategic-analysis';
 import {
   Sidebar,
@@ -62,10 +64,34 @@ interface ChatMessage {
 
 export default function Web3ChatInterface() {
   const { publicKey, connected, signXDR } = useFreighter();
+  const { connected: evmConnected, address: evmAddress } = useMetamask();
+  const walletConnected = connected || !!evmConnected;
+  const activeWalletAddress = publicKey || evmAddress || null;
   const { toast } = useToast();
   const { state } = useSidebar();
   const isClient = useRef(false);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletTab, setWalletTab] = useState<'stellar' | 'metamask'>('stellar');
+  useEffect(() => {
+    try {
+      const preferred = localStorage.getItem('preferredWallet');
+      if (preferred === 'metamask') setWalletTab('metamask');
+      else if (typeof window !== 'undefined' && (window as any).ethereum) setWalletTab('metamask');
+    } catch {}
+  }, []);
+  const persistWallet = async (data: { stellarAddress?: string; evmAddress?: string; preferredWallet?: string }) => {
+    try {
+      const userId = data.stellarAddress || data.evmAddress;
+      if (!userId) return;
+      await fetch('/api/wallet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, ...data })
+      });
+    } catch (e) {
+      // noop
+    }
+  };
   const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -85,10 +111,10 @@ export default function Web3ChatInterface() {
 
   // Load chat threads when wallet connects
   useEffect(() => {
-    if (connected && publicKey) {
+    if (walletConnected && activeWalletAddress) {
       loadChatThreads();
     }
-  }, [connected, publicKey]);
+  }, [walletConnected, activeWalletAddress]);
 
   // Load messages when thread is selected
   useEffect(() => {
@@ -99,7 +125,7 @@ export default function Web3ChatInterface() {
 
   // Load chat threads from database
   const loadChatThreads = async () => {
-    if (!publicKey) return;
+    if (!activeWalletAddress) return;
     setLoadingThreads(true);
     try {
       const response = await fetch("/api/protocol", {
@@ -107,7 +133,7 @@ export default function Web3ChatInterface() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           command: "getChatThreads",
-          context: { wallet: publicKey },
+          context: { wallet: activeWalletAddress, preferredChain: 'Sei' },
         }),
       });
       const data = await response.json();
@@ -127,14 +153,14 @@ export default function Web3ChatInterface() {
 
   // Load chat history for a specific thread
   const loadChatHistory = async (threadId: string) => {
-    if (!publicKey) return;
+    if (!activeWalletAddress) return;
     try {
       const response = await fetch("/api/protocol", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           command: "getChatHistory",
-          context: { wallet: publicKey },
+          context: { wallet: activeWalletAddress, preferredChain: 'Sei' },
           threadId: threadId,
         }),
       });
@@ -150,14 +176,14 @@ export default function Web3ChatInterface() {
 
   // Create new chat thread
   const handleNewChat = async () => {
-    if (!publicKey) return;
+    if (!activeWalletAddress) return;
     try {
       const response = await fetch("/api/protocol", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           command: "newChat",
-          context: { wallet: publicKey },
+          context: { wallet: activeWalletAddress, preferredChain: 'Sei' },
         }),
       });
       const data = await response.json();
@@ -177,14 +203,14 @@ export default function Web3ChatInterface() {
 
   // Delete chat thread
   const handleDeleteChat = async (threadId: string) => {
-    if (!publicKey) return;
+    if (!activeWalletAddress) return;
     try {
       const response = await fetch("/api/protocol", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           command: "deleteChatThread",
-          context: { wallet: publicKey },
+          context: { wallet: activeWalletAddress, preferredChain: 'Sei' },
           threadId: threadId,
         }),
       });
@@ -219,8 +245,8 @@ export default function Web3ChatInterface() {
         const mockPools = [
           { 
             id: "CCLBPEYS3XFK65MYYXSBMOGKUI4ODN5S7SUZBGD7NALUQF64QILLX5B5", 
-            name: "Main XLM Pool",
-            description: "Primary XLM lending pool"
+            name: "Main SEI Pool",
+            description: "Primary SEI lending pool"
           },
           { 
             id: "CBLAUPFM5Q2NMJNFNXMZWPTGOHG3KDVDRN6SDEQFM4RG7FKMPV6UZ7LF", 
@@ -237,26 +263,30 @@ export default function Web3ChatInterface() {
     fetchPools();
   }, []);
 
-  // Mock balances - in a real app, these would come from the blockchain
-  useEffect(() => {
-    async function fetchBalances() {
-      if (!publicKey) return;
-      setLoadingBalances(true);
-      try {
-        // Mock balances for demonstration - Gemini will work with user input
-        const mockBalances = {
-          XLM: 1000.50,
-          USDC: 250.75,
-          "native": 1000.50  // XLM native balance
-        };
-        setBalances(mockBalances);
-      } catch (e) {
-        setBalances({});
-      }
-      setLoadingBalances(false);
-    }
-    fetchBalances();
-  }, [publicKey]);
+  // Fetch balances from SEI REST via API
+	useEffect(() => {
+		async function fetchBalances() {
+			if (!activeWalletAddress) return;
+			setLoadingBalances(true);
+			try {
+				const res = await fetch(`/api/sei?address=${encodeURIComponent(activeWalletAddress)}`, { cache: 'no-store' });
+				if (res.ok) {
+					const data = await res.json();
+					if (data?.balances) {
+						setBalances(data.balances);
+					} else {
+						setBalances({});
+					}
+				} else {
+					setBalances({});
+				}
+			} catch (e) {
+				setBalances({});
+			}
+			setLoadingBalances(false);
+		}
+		fetchBalances();
+	}, [activeWalletAddress]);
 
   useEffect(() => { isClient.current = true; }, []);
 
@@ -280,7 +310,7 @@ export default function Web3ChatInterface() {
       
       const requestBody = {
         command: input,
-        context: { wallet: publicKey },
+        context: { wallet: activeWalletAddress, preferredChain: 'Sei' },
         history: recentHistory,
         threadId: selectedThreadId
       };
@@ -362,7 +392,7 @@ export default function Web3ChatInterface() {
             input,
             enhancedText,
             [data.result],
-            publicKey||""
+            activeWalletAddress||""
           );
         } catch (error) {
           console.error('[Strategic Enhancement Error]:', error);
@@ -399,7 +429,7 @@ ${JSON.stringify(data.result, null, 2)}
             input,
             responseText,
             data.results ? [data.results] : undefined,
-            publicKey||""
+            activeWalletAddress||""
           );
         } catch (error) {
           console.error('[Conversational Enhancement Error]:', error);
@@ -553,7 +583,7 @@ ${JSON.stringify(data.result, null, 2)}
 
   // Add asset list for display
   const ASSET_LIST = [
-    { name: "Stellar Lumens", contract: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC", code: "XLM", decimals: 7 },
+    { name: "Sei", contract: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC", code: "SEI", decimals: 6 },
     { name: "Dogstar", contract: "CDYZ6I4FTABFDVWIH2RSVDVIFSJF7FMA2CTUBFHWCLPSLIGO55K4HNSN", code: "XTAR", decimals: 7 },
     { name: "USDCoin", contract: "CBBHRKEP5M3NUDRISGLJKGHDHX3DA2CN2AZBQY6WLVUJ7VNLGSKBDUCM", code: "USDC", decimals: 7 },
     { name: "Ripple", contract: "CCPOB5HBFV2MGDFHR2QOFW3Y2JS7DQVJMWL7YESGSGH4AGQWVCJIPCKE", code: "XRP", decimals: 7 },
@@ -607,7 +637,7 @@ ${JSON.stringify(data.result, null, 2)}
             <SidebarMenuItem className="sidebar-menu-item">
                           {state === "expanded" && <h3 className="text-xs font-semibold neon px-2 mb-3 uppercase tracking-wider">Recent Chats</h3>}
             </SidebarMenuItem>
-          {!connected && state === "expanded" && (
+          {!walletConnected && state === "expanded" && (
             <SidebarMenuItem className="sidebar-menu-item">
               <div className="px-2 py-2 text-xs neon opacity-70">
                 Connect wallet to see chats
@@ -656,14 +686,14 @@ ${JSON.stringify(data.result, null, 2)}
             {state === "expanded" && (
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold neon truncate">
-                  {connected && publicKey ? (
-                    <span className="font-mono">{publicKey.slice(0, 6)}...{publicKey.slice(-4)}</span>
+                  {walletConnected ? (
+                    <span className="font-mono">{activeWalletAddress?.slice(0, 6)}...{activeWalletAddress?.slice(-4)}</span>
                   ) : (
                     <span className="neon">Not Connected</span>
                   )}
                 </p>
                 <p className="text-xs neon mt-0.5">
-                  {connected ? "Wallet Connected" : "Connect your wallet"}
+                  {walletConnected ? "Wallet Connected" : "Connect your wallet"}
                 </p>
               </div>
             )}
@@ -700,7 +730,15 @@ ${JSON.stringify(data.result, null, 2)}
                <DialogDescription className="modal-description">
                   Connect your Stellar wallet to interact with Web3 features. Your address and status will appear below.
                 </DialogDescription>
-                <FreighterWallet onConnect={handleWalletConnect} onDisconnect={handleWalletDisconnect} />
+                <div className="flex gap-2 mb-3">
+                  <button className={`button-retro px-3 py-1 text-xs ${walletTab==='stellar' ? 'neon' : ''}`} onClick={()=>setWalletTab('stellar')}>Stellar</button>
+                  <button className={`button-retro px-3 py-1 text-xs ${walletTab==='metamask' ? 'neon' : ''}`} onClick={()=>setWalletTab('metamask')}>MetaMask</button>
+                </div>
+                {walletTab === 'stellar' ? (
+                  <FreighterWallet onConnect={handleWalletConnect} onDisconnect={handleWalletDisconnect} onConnectAddress={(addr)=>{ persistWallet({ stellarAddress: addr, preferredWallet: 'stellar' }); }} />
+                ) : (
+                  <MetamaskWallet onConnect={()=>{}} onDisconnect={()=>{}} onConnectAddress={(addr)=>{ persistWallet({ evmAddress: addr, preferredWallet: 'metamask' }); }} />
+                )}
               </DialogContent>
             </Dialog>
             <Button variant="ghost" size="sm" className="neon button-retro">
@@ -712,7 +750,7 @@ ${JSON.stringify(data.result, null, 2)}
         <ScrollArea className="flex-1">
           <div className="p-6">
             <div className="space-y-6 max-w-4xl mx-auto">
-              {(!connected) ? (
+              {(!walletConnected) ? (
                 <div className="text-center py-12">
                   <div className="w-16 h-16 rounded-none pixel-border bg-retro flex items-center justify-center mx-auto mb-4">
                     <Wallet className="w-8 h-8 neon" />
@@ -720,7 +758,7 @@ ${JSON.stringify(data.result, null, 2)}
                   <h3 className="text-xl font-semibold neon mb-2">Please connect your wallet to use the dashboard.</h3>
                   <p className="neon mb-6">Connect your wallet to access DeFi features, manage your assets, and interact with the blockchain.</p>
                 </div>
-              ) : !selectedThreadId && connected ? (
+              ) : !selectedThreadId && walletConnected ? (
                 <div className="text-center py-12">
                   <div className="w-16 h-16 rounded-none pixel-border bg-retro flex items-center justify-center mx-auto mb-4">
                     <MessageSquare className="w-8 h-8 neon" />
@@ -742,21 +780,21 @@ ${JSON.stringify(data.result, null, 2)}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl mx-auto">
                     <Card 
                       className="p-4 bg-retro pixel-border hover:bg-green-900/30 cursor-pointer transition-colors"
-                      onClick={() => setInput("Lend 100 XLM to the main pool")}
+                      onClick={() => setInput("Lend 100 SEI to the main pool")}
                     >
-                      <p className="text-sm neon">💰 Lend 100 XLM to the main pool</p>
+                      <p className="text-sm neon">💰 Lend 100 SEI to the main pool</p>
                     </Card>
                     <Card 
                       className="p-4 bg-retro pixel-border hover:bg-green-900/30 cursor-pointer transition-colors"
-                      onClick={() => setInput("Swap 50 XLM for USDC using Soroswap")}
+                      onClick={() => setInput("Swap 50 SEI for USDC using Soroswap")}
                     >
-                      <p className="text-sm neon">🔄 Swap 50 XLM for USDC using Soroswap</p>
+                      <p className="text-sm neon">🔄 Swap 50 SEI for USDC using Soroswap</p>
                     </Card>
                     <Card 
                       className="p-4 bg-retro pixel-border hover:bg-green-900/30 cursor-pointer transition-colors"
-                      onClick={() => setInput("Add liquidity to the XLM/USDC pool on Soroswap")}
+                      onClick={() => setInput("Add liquidity to the SEI/USDC pool on Soroswap")}
                     >
-                      <p className="text-sm neon">💧 Add liquidity to the XLM/USDC pool on Soroswap</p>
+                      <p className="text-sm neon">💧 Add liquidity to the SEI/USDC pool on Soroswap</p>
                     </Card>
                     <Card 
                       className="p-4 bg-retro pixel-border hover:bg-green-900/30 cursor-pointer transition-colors"
@@ -871,8 +909,8 @@ ${JSON.stringify(data.result, null, 2)}
                       </button>
                     </div>
                     {!connected && (
-                      <div className="mt-2 text-xs neon bg-yellow-900/20 p-2 pixel-border">
-                        ⚠️ Connect your wallet to sign transactions
+                      <div className="mt-2 text-xs neon">
+                        To sign a Stellar transaction (XDR), please connect a Stellar wallet (e.g., Freighter) in the Stellar tab above.
                       </div>
                     )}
                   </div>
@@ -900,13 +938,13 @@ ${JSON.stringify(data.result, null, 2)}
               <Input
                 value={input}
                 onChange={e => setInput(e.target.value)}
-                placeholder={connected ? (selectedThreadId ? "Try: 'Lend 100 XLM to pool', 'Swap 50 XLM for USDC using Soroswap', 'Add liquidity to XLM/USDC pool', or 'Show me my LP positions'" : "Select a chat or create a new one to start...") : "Connect your wallet to interact with Blend & Soroswap DeFi..."}
+                placeholder={walletConnected ? (selectedThreadId ? "Try: 'Lend 100 SEI to pool', 'Swap 50 SEI for USDC using Soroswap', 'Add liquidity to SEI/USDC pool', or 'Show me my LP positions'" : "Select a chat or create a new one to start...") : "Connect your wallet to interact with Blend & Soroswap DeFi..."}
                className="input-retro"
-                disabled={isLoading || !connected || !selectedThreadId}
+                disabled={isLoading || !walletConnected || !selectedThreadId}
               />
              <button
                 type="submit"
-                disabled={isLoading || !input.trim() || !connected || !selectedThreadId}
+                disabled={isLoading || !input.trim() || !walletConnected || !selectedThreadId}
                className="send-icon-btn"
                aria-label="Send"
               >
@@ -928,13 +966,13 @@ ${JSON.stringify(data.result, null, 2)}
                   Pool data
                 </button>
                 <button
-                  onClick={() => setInput("Swap 100 XLM for USDC using Soroswap")}
+                  onClick={() => setInput("Swap 100 SEI for USDC using Soroswap")}
                 className="text-xs px-2 py-1 button-retro"
                 >
                   Soroswap swap
                 </button>
                 <button
-                  onClick={() => setInput("Add liquidity to the XLM/USDC pool on Soroswap")}
+                  onClick={() => setInput("Add liquidity to the SEI/USDC pool on Soroswap")}
                 className="text-xs px-2 py-1 button-retro"
                 >
                   Add liquidity
@@ -946,7 +984,7 @@ ${JSON.stringify(data.result, null, 2)}
                   What can you do?
                 </button>
                 <button
-                  onClick={() => setInput("Check my XLM balance")}
+                  onClick={() => setInput("Check my SEI balance")}
                 className="text-xs px-2 py-1 button-retro"
                 >
                   Check balance

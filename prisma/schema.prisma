@@ -10,9 +10,14 @@ datasource db {
 }
 
 model User {
-  id        String       @id @unique // wallet address
-  threads   ChatThread[]
-  createdAt DateTime     @default(now())
+  id               String       @id @unique // legacy: wallet address (primary)
+  stellarAddress   String?      @unique
+  evmAddress       String?      @unique
+  seiAddress       String?
+  preferredWallet  String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  threads          ChatThread[]
 }
 
 model ChatThread {
